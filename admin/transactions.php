@@ -21,6 +21,120 @@ if (isset($_GET['error'])) {
     $error = $_GET['error'];
 }
 
+// Handle POST actions (approve transaction)
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $post_action = $_POST['action'] ?? '';
+
+    if ($post_action === 'approve_transaction') {
+        $approve_id = (int)($_POST['transaction_id'] ?? 0);
+        $approved_date = trim($_POST['approved_date'] ?? '');
+
+        if ($approve_id > 0) {
+            try {
+                // Use manual date if provided, otherwise NOW()
+                if ($approved_date) {
+                    $stmt = $pdo->prepare("
+                        UPDATE transactions
+                        SET status = 'completed', approved_by = ?, approved_at = ?
+                        WHERE transaction_id = ? AND status = 'pending'
+                    ");
+                    $stmt->execute([$_SESSION['user_id'], $approved_date . ' ' . date('H:i:s'), $approve_id]);
+                } else {
+                    $stmt = $pdo->prepare("
+                        UPDATE transactions
+                        SET status = 'completed', approved_by = ?, approved_at = NOW()
+                        WHERE transaction_id = ? AND status = 'pending'
+                    ");
+                    $stmt->execute([$_SESSION['user_id'], $approve_id]);
+                }
+
+                if ($stmt->rowCount() > 0) {
+                    logActivity($_SESSION['user_id'], 'approve_transaction', 'transactions', $approve_id);
+                    header("Location: transactions.php?action=view&id={$approve_id}&message=" . urlencode("Transaction approved successfully."));
+                    exit;
+                } else {
+                    $error = "Transaction not found or already approved.";
+                }
+            } catch (Exception $e) {
+                $error = "Error approving transaction: " . $e->getMessage();
+            }
+        }
+    }
+
+    if ($post_action === 'edit_transaction') {
+        $edit_id = (int)($_POST['transaction_id'] ?? 0);
+        $new_status = $_POST['status'] ?? '';
+        $new_notes = trim($_POST['notes'] ?? '');
+        $new_approved_date = trim($_POST['approved_date'] ?? '');
+
+        if ($edit_id > 0) {
+            try {
+                // Get current transaction to compare
+                $current = $pdo->prepare("SELECT * FROM transactions WHERE transaction_id = ?");
+                $current->execute([$edit_id]);
+                $current_trans = $current->fetch();
+
+                if (!$current_trans) {
+                    $error = "Transaction not found.";
+                } else {
+                    $updates = [];
+                    $params = [];
+
+                    // Update notes
+                    if ($new_notes !== $current_trans['notes']) {
+                        $updates[] = "notes = ?";
+                        $params[] = $new_notes;
+                    }
+
+                    // Update status
+                    $valid_statuses = ['pending', 'completed', 'cancelled'];
+                    if ($new_status && in_array($new_status, $valid_statuses) && $new_status !== $current_trans['status']) {
+                        $updates[] = "status = ?";
+                        $params[] = $new_status;
+
+                        // If changing to completed, set approved_by
+                        if ($new_status === 'completed' && !$current_trans['approved_by']) {
+                            $updates[] = "approved_by = ?";
+                            $params[] = $_SESSION['user_id'];
+                            if (!$new_approved_date) {
+                                $updates[] = "approved_at = NOW()";
+                            }
+                        }
+
+                        // If changing back to pending/cancelled, clear approval
+                        if ($new_status === 'pending' || $new_status === 'cancelled') {
+                            $updates[] = "approved_by = NULL";
+                            $updates[] = "approved_at = NULL";
+                        }
+                    }
+
+                    // Update approved date (only if status is completed)
+                    if ($new_approved_date && ($new_status === 'completed' || $current_trans['status'] === 'completed')) {
+                        $updates[] = "approved_at = ?";
+                        $params[] = $new_approved_date . ' ' . date('H:i:s');
+                    }
+
+                    if (!empty($updates)) {
+                        $params[] = $edit_id;
+                        $sql = "UPDATE transactions SET " . implode(', ', $updates) . " WHERE transaction_id = ?";
+                        $stmt = $pdo->prepare($sql);
+                        $stmt->execute($params);
+
+                        logActivity($_SESSION['user_id'], 'edit_transaction', 'transactions', $edit_id);
+                        header("Location: transactions.php?action=view&id={$edit_id}&message=" . urlencode("Transaction updated successfully."));
+                        exit;
+                    } else {
+                        header("Location: transactions.php?action=view&id={$edit_id}&message=" . urlencode("No changes detected."));
+                        exit;
+                    }
+                }
+            } catch (Exception $e) {
+                $error = "Error updating transaction: " . $e->getMessage();
+            }
+        }
+    }
+}
+
 // Handle different actions
 switch ($action) {
     case 'view':
@@ -32,17 +146,21 @@ switch ($action) {
             // Get transaction details
             if ($transaction_id) {
                 $stmt = $pdo->prepare("
-                    SELECT t.*, u.staff_no, u.full_name, u.department, u.email
+                    SELECT t.*, u.staff_no, u.full_name, u.department, u.email,
+                           approver.full_name AS approved_by_name
                     FROM transactions t
                     JOIN users u ON t.user_id = u.user_id
+                    LEFT JOIN users approver ON t.approved_by = approver.user_id
                     WHERE t.transaction_id = ?
                 ");
                 $stmt->execute([$transaction_id]);
             } else {
                 $stmt = $pdo->prepare("
-                    SELECT t.*, u.staff_no, u.full_name, u.department, u.email
+                    SELECT t.*, u.staff_no, u.full_name, u.department, u.email,
+                           approver.full_name AS approved_by_name
                     FROM transactions t
                     JOIN users u ON t.user_id = u.user_id
+                    LEFT JOIN users approver ON t.approved_by = approver.user_id
                     WHERE t.transaction_code = ?
                 ");
                 $stmt->execute([$transaction_code]);
@@ -391,7 +509,43 @@ switch ($action) {
                                 <td style="padding: 8px 0; font-weight: 600; color: var(--text-secondary);">Notes:</td>
                                 <td style="padding: 8px 0;"><?php echo htmlspecialchars($transaction['notes'] ?: 'No notes'); ?></td>
                             </tr>
+                            <?php if ($transaction['status'] === 'completed' && $transaction['approved_by']): ?>
+                            <tr>
+                                <td style="padding: 8px 0; font-weight: 600; color: var(--text-secondary);">Approved By:</td>
+                                <td style="padding: 8px 0;"><?php echo htmlspecialchars($transaction['approved_by_name']); ?></td>
+                            </tr>
+                            <tr>
+                                <td style="padding: 8px 0; font-weight: 600; color: var(--text-secondary);">Approved At:</td>
+                                <td style="padding: 8px 0;"><?php echo date('M j, Y g:i A', strtotime($transaction['approved_at'])); ?></td>
+                            </tr>
+                            <?php endif; ?>
                         </table>
+
+                        <?php if ($transaction['status'] === 'pending'): ?>
+                        <div style="margin-top: 20px; padding: 15px; background: rgba(245, 158, 11, 0.1); border: 1px solid var(--warning); border-radius: 10px;">
+                            <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 12px;">
+                                <i class="fas fa-clock" style="color: var(--warning); font-size: 1.2rem;"></i>
+                                <strong style="color: var(--warning);">Awaiting Approval</strong>
+                            </div>
+                            <p style="color: var(--text-secondary); font-size: 0.9rem; margin-bottom: 15px;">
+                                This transaction is pending your approval. Approving will mark it as completed.
+                            </p>
+                            <form method="POST" onsubmit="return confirm('Are you sure you want to approve this transaction?');">
+                                <input type="hidden" name="action" value="approve_transaction">
+                                <input type="hidden" name="transaction_id" value="<?php echo $transaction['transaction_id']; ?>">
+                                <div class="form-group" style="margin-bottom: 15px;">
+                                    <label style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 5px; display: block;">
+                                        Approval Date <span style="font-size: 0.8rem; color: var(--text-muted);">(leave empty for today)</span>
+                                    </label>
+                                    <input type="date" name="approved_date" class="form-input"
+                                           value="<?php echo date('Y-m-d'); ?>" style="width: 200px;">
+                                </div>
+                                <button type="submit" class="btn btn-primary" style="background: var(--success); border-color: var(--success);">
+                                    <i class="fas fa-check-circle"></i> Approve Transaction
+                                </button>
+                            </form>
+                        </div>
+                        <?php endif; ?>
                     </div>
 
                     <!-- User Information -->
@@ -492,10 +646,66 @@ switch ($action) {
                     <?php endif; ?>
                 </div>
 
-                <div style="margin-top: 20px;">
+                <div style="margin-top: 20px; display: flex; gap: 10px;">
                     <a href="transactions.php" class="btn" style="background: var(--bg-accent); color: var(--text-primary);">
                         <i class="fas fa-arrow-left"></i> Back to Transactions
                     </a>
+                    <button type="button" class="btn btn-primary" onclick="openEditModal()">
+                        <i class="fas fa-edit"></i> Edit Transaction
+                    </button>
+                </div>
+
+                <!-- Edit Transaction Modal -->
+                <div id="editModal" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 1000; justify-content: center; align-items: center;">
+                    <div style="background: var(--bg-secondary); border-radius: 15px; padding: 30px; width: 500px; max-width: 90%; max-height: 90vh; overflow-y: auto; box-shadow: var(--shadow-lg);">
+                        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 25px;">
+                            <h3 style="color: var(--text-primary); margin: 0;">
+                                <i class="fas fa-edit"></i> Edit Transaction
+                            </h3>
+                            <button type="button" onclick="closeEditModal()" style="background: none; border: none; font-size: 1.5rem; cursor: pointer; color: var(--text-muted);">
+                                &times;
+                            </button>
+                        </div>
+
+                        <form method="POST" onsubmit="return confirm('Save changes to this transaction?');">
+                            <input type="hidden" name="action" value="edit_transaction">
+                            <input type="hidden" name="transaction_id" value="<?php echo $transaction['transaction_id']; ?>">
+
+                            <!-- Status -->
+                            <div class="form-group" style="margin-bottom: 20px;">
+                                <label style="font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; display: block;">Status</label>
+                                <select name="status" class="form-select" style="width: 100%;">
+                                    <option value="pending" <?php echo $transaction['status'] === 'pending' ? 'selected' : ''; ?>>Pending</option>
+                                    <option value="completed" <?php echo $transaction['status'] === 'completed' ? 'selected' : ''; ?>>Completed</option>
+                                    <option value="cancelled" <?php echo $transaction['status'] === 'cancelled' ? 'selected' : ''; ?>>Cancelled</option>
+                                </select>
+                            </div>
+
+                            <!-- Approved Date -->
+                            <div class="form-group" style="margin-bottom: 20px;">
+                                <label style="font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; display: block;">
+                                    Approved Date <span style="font-size: 0.8rem; color: var(--text-muted);">(only applies when status is Completed)</span>
+                                </label>
+                                <input type="date" name="approved_date" class="form-input" style="width: 100%;"
+                                       value="<?php echo $transaction['approved_at'] ? date('Y-m-d', strtotime($transaction['approved_at'])) : date('Y-m-d'); ?>">
+                            </div>
+
+                            <!-- Notes -->
+                            <div class="form-group" style="margin-bottom: 25px;">
+                                <label style="font-weight: 600; color: var(--text-secondary); margin-bottom: 8px; display: block;">Notes</label>
+                                <textarea name="notes" class="form-input" rows="4" style="width: 100%; resize: vertical;"><?php echo htmlspecialchars($transaction['notes'] ?? ''); ?></textarea>
+                            </div>
+
+                            <div style="display: flex; gap: 10px; justify-content: flex-end;">
+                                <button type="button" class="btn" style="background: var(--bg-accent); color: var(--text-primary);" onclick="closeEditModal()">
+                                    Cancel
+                                </button>
+                                <button type="submit" class="btn btn-primary">
+                                    <i class="fas fa-save"></i> Save Changes
+                                </button>
+                            </div>
+                        </form>
+                    </div>
                 </div>
             <?php endif; ?>
         </div>
@@ -525,6 +735,22 @@ document.addEventListener('DOMContentLoaded', function() {
             }, 300);
         }, 5000);
     });
+});
+
+function openEditModal() {
+    document.getElementById('editModal').style.display = 'flex';
+}
+
+function closeEditModal() {
+    document.getElementById('editModal').style.display = 'none';
+}
+
+// Close modal on background click
+document.addEventListener('click', function(e) {
+    const modal = document.getElementById('editModal');
+    if (modal && e.target === modal) {
+        closeEditModal();
+    }
 });
 </script>
 

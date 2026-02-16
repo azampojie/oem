@@ -74,7 +74,9 @@ oem/
    - transaction_code (UNIQUE)
    - user_id (FK)
    - transaction_date
-   - status (pending/completed)
+   - status (pending/completed/cancelled)
+   - approved_by (FK → users.user_id, NULL)
+   - approved_at (TIMESTAMP, NULL)
    - notes
 
 4. **transaction_details** - Items dalam transaction
@@ -177,6 +179,22 @@ Records user actions to activity_logs table.
 Generates unique codes for transactions and items.
 
 ## Recent Updates
+
+### Version 1.3 (2026-02-16)
+**Transaction Approval Workflow**
+- Transactions now default to 'pending' status when user takes items
+- Admin/officer must approve transactions to mark as 'completed'
+- New "Pending Approval" stat card on admin dashboard (clickable, links to filtered list)
+- Approve button with manual date picker in transaction detail view
+- Edit transaction modal: change status, approved date, and notes
+- New DB columns: `approved_by` (FK), `approved_at` (TIMESTAMP) on transactions table
+- Stock is deducted immediately on take; approval is for officer acknowledgement only
+
+**Technical Details:**
+- File: `user/take_items.php:34` (status changed from 'completed' to 'pending')
+- File: `admin/dashboard_admin.php` (pending count query + stat card)
+- File: `admin/transactions.php` (approve + edit POST handlers, edit modal UI)
+- SQL migration: `ALTER TABLE transactions ADD approved_by INT NULL, ADD approved_at TIMESTAMP NULL`
 
 ### Version 1.2 (2025-10-28)
 ( **User Management Pagination**
@@ -348,6 +366,6 @@ For issues or questions regarding this system, please contact:
 
 ---
 
-**Last Updated**: 2025-10-28
-**Version**: 1.2.0
+**Last Updated**: 2026-02-16
+**Version**: 1.3.0
 **Maintained by**: Development Team

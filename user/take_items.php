@@ -28,10 +28,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             // Generate transaction code
             $transaction_code = generateTransactionCode();
             
-            // Create transaction record
+            // Create transaction record (pending until admin approves)
             $transaction_stmt = $pdo->prepare("
-                INSERT INTO transactions (transaction_code, user_id, transaction_type, total_items, notes, status) 
-                VALUES (?, ?, 'take', ?, ?, 'completed')
+                INSERT INTO transactions (transaction_code, user_id, transaction_type, total_items, notes, status)
+                VALUES (?, ?, 'take', ?, ?, 'pending')
             ");
             $transaction_stmt->execute([
                 $transaction_code, 
@@ -298,7 +298,8 @@ $categories = $pdo->query("SELECT * FROM item_categories ORDER BY category_name"
                         <i class="fas fa-check"></i>
                     </div>
                     
-                    <h1 style="color: var(--success); margin-bottom: 15px;">Transaction Successful!</h1>
+                    <h1 style="color: var(--success); margin-bottom: 15px;">Transaction Submitted!</h1>
+                    <p style="color: var(--text-secondary); margin-bottom: 20px;">Your request is pending approval from the officer in-charge.</p>
                     
                     <div style="background: var(--bg-secondary); border-radius: 15px; padding: 30px; margin-bottom: 30px; border: 1px solid var(--border-color);">
                         <h3 style="color: var(--text-primary); margin-bottom: 20px;">Transaction Details</h3>

@@ -22,6 +22,9 @@ try {
     
     // Out of stock items
     $out_of_stock = $pdo->query("SELECT COUNT(*) FROM items WHERE current_stock = 0 AND status = 'active'")->fetchColumn();
+
+    // Pending transactions (awaiting approval)
+    $pending_transactions = $pdo->query("SELECT COUNT(*) FROM transactions WHERE status = 'pending'")->fetchColumn();
     
     // Recent activities
     $recent_activities = $pdo->query("
@@ -107,7 +110,17 @@ try {
                     <div class="stat-number"><?php echo number_format($transactions_today); ?></div>
                     <div class="stat-label">Transactions Today</div>
                 </div>
-                
+
+                <a href="transactions.php?status=pending" style="text-decoration: none;">
+                    <div class="card stat-card" style="<?php echo $pending_transactions > 0 ? 'border: 2px solid var(--warning);' : ''; ?>">
+                        <div class="stat-icon warning" style="background: var(--warning);">
+                            <i class="fas fa-clock"></i>
+                        </div>
+                        <div class="stat-number" style="<?php echo $pending_transactions > 0 ? 'color: var(--warning);' : ''; ?>"><?php echo number_format($pending_transactions); ?></div>
+                        <div class="stat-label">Pending Approval</div>
+                    </div>
+                </a>
+
                 <div class="card stat-card">
                     <div class="stat-icon warning">
                         <i class="fas fa-exclamation-triangle"></i>
